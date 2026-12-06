@@ -6,23 +6,77 @@
 
 Paste the filtered plan from STEP 3 item 5.
 
-- STEP 3 final plan line
+- STEP 3 final plan line — `Plan: 36 to add, 0 to change, 0 to destroy.`
 - STEP 3 block from `# aws_lambda_function.chat will be created` through the closing brace
 
 ```text
+  # aws_lambda_function.chat will be created
+  + resource "aws_lambda_function" "chat" {
+      + architectures                  = (known after apply)
+      + arn                            = (known after apply)
+      + code_sha256                    = (known after apply)
+      + filename                       = "./.build/chat_lambda.zip"
+      + function_name                  = "simplechat-chat"
+      + handler                        = "index.lambda_handler"
+      + id                             = (known after apply)
+      + invoke_arn                     = (known after apply)
+      + last_modified                  = (known after apply)
+      + memory_size                    = 128
+      + package_type                   = "Zip"
+      + publish                        = false
+      + qualified_arn                  = (known after apply)
+      + qualified_invoke_arn           = (known after apply)
+      + region                         = "us-east-1"
+      + reserved_concurrent_executions = -1
+      + response_streaming_invoke_arn  = (known after apply)
+      + role                           = (known after apply)
+      + runtime                        = "python3.14"
+      + signing_job_arn                = (known after apply)
+      + signing_profile_version_arn    = (known after apply)
+      + skip_destroy                   = false
+      + source_code_hash               = "brxEawySDbKyPxuBaYHMWxOTTst568fAsfmeVyulcu0="
+      + source_code_size               = (known after apply)
+      + tags_all                       = {
+          + "Environment" = "Dev"
+          + "ManagedBy"   = "Terraform"
+          + "Project"     = "simplechat"
+        }
+      + timeout                        = 30
+      + version                        = (known after apply)
 
+      + environment {
+          + variables = {
+              + "MODEL_ID"                = "us.amazon.nova-lite-v1:0"
+              + "SHARED_BEDROCK_ROLE_ARN" = "arn:aws:iam::<ACCOUNT_ID>:role/simplechat-shared-bedrock"
+            }
+        }
+
+      + ephemeral_storage (known after apply)
+
+      + logging_config (known after apply)
+
+      + tracing_config (known after apply)
+    }
 ```
 
-- STEP 4 final apply line
-- STEP 4 `cloudfront_distribution_id`
-- STEP 5 unauthenticated API result (first curl line)
+- STEP 4 final apply line — `Apply complete! Resources: 36 added, 0 changed, 0 destroyed.` (Terraform state afterwards held the same 36 managed resources)
+- STEP 4 `cloudfront_distribution_id` — `E37F0CWQAVZ1J`
+- STEP 5 unauthenticated API result (first curl line) — `HTTP/2 401`
 - STEP 5 Lambda logs (filtered using the command in the exercise)
 
 ```text
-
+2026-12-06T19:02:21.346000+00:00 2026/12/06/[$LATEST]5fd2c4cdd5464224a053dde357ce4685 Using model: us.amazon.nova-lite-v1:0
+2026-12-06T19:02:23.856000+00:00 2026/12/06/[$LATEST]5fd2c4cdd5464224a053dde357ce4685 Bedrock response: {"output": {"message": {"content": [{"text": "To log in to your AWS (Amazon Web Services) account, you'll need to follow these steps: … (answer text shortened)"}], "role": "assistant"}}, "stopReason": "end_turn", "usage": {"inputTokens": 11, "outputTokens": 416, "totalTokens": 427, "cacheReadInputTokenCount": 0, "cacheWriteInputTokenCount": 0}, …}
+2026-12-06T19:02:23.868000+00:00 2026/12/06/[$LATEST]5fd2c4cdd5464224a053dde357ce4685 REPORT RequestId: 3b089cd3-cc06-415b-b04b-094848b4f1e3	Duration: 4216.28 ms	Billed Duration: 4493 ms	Memory Size: 128 MB	Max Memory Used: 90 MB	Init Duration: 276.16 ms
 ```
 
 - Observations and questions
+  - The plan matched the expected 36 resources for one email. The Lambda block showed what will actually run: Python 3.14, 128 MB memory, a 30-second timeout, the Nova Lite model ID and the ARN of the shared Bedrock role, all set through environment variables.
+  - Calling the API without signing in returned `401`. API Gateway's Cognito authorizer rejected the request before Lambda ran, so the logs contain only my signed-in request.
+  - The signed-in question ("Where can I find the account to log in to AWS") was answered by my own account's Bedrock. The logs show no switch to the shared Bedrock role. It used 11 input and 416 output tokens and took about 4.2 seconds, including a 276 ms cold start (`Init Duration`).
+  - The answer was generic AWS console instructions, because the model knows nothing about this course's SSO portal. Like the Lecture 01 bare LLM, the deployed app has no tools or glossary, only a model behind an API.
+  - The Lambda function writes the full user message and the full model response to CloudWatch Logs. That makes checks like this easy, but in a real service those logs would store users' private text. I would log only metadata, such as token counts and duration, or log content only behind a debug flag.
+  - Question: the frontend is public on CloudFront, while only the API requires Cognito sign-in. Is that the usual split, or do production apps also restrict the static site?
 
 ## Homework
 
