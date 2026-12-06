@@ -125,6 +125,8 @@ Paste the filtered plan from STEP 3 item 5.
 
 <!-- Complete and push when done with AWS. If continuing beyond the deadline, record the planned cleanup date and update this section afterward. -->
 
-- Cleanup status (done / scheduled, with date)
-- Final `terraform destroy` line
-- Final state bucket deletion line (redact the account ID)
+- Cleanup status (done / scheduled, with date) — done, 2026-12-07
+- Final `terraform destroy` line — `Destroy complete! Resources: 36 destroyed.` (`terraform plan -destroy` beforehand: `Plan: 0 to add, 0 to change, 36 to destroy.`, listing only the app's own resources)
+- Final state bucket deletion line (redact the account ID) — `Deleted bucket simplechat-tfstate-<ACCOUNT_ID>-us-east-1.`
+  - `delete-state-bucket.sh` confirmed `State contains no managed resources.`, then stopped with `ParamValidation: Bad value for --query Objects: Versions[].Key: Key`. AWS CLI 2.43 rejected the `{Objects: ..., Quiet: ...}` query, and nothing was deleted. I finished the same steps by hand: I listed the bucket's 10 object versions and 5 delete markers (only `simplechat/terraform.tfstate` and its `.tflock`), deleted them with `aws s3api delete-objects`, checked that 0 versions remained, then ran `aws s3api delete-bucket` and removed `terraform/backend.hcl`.
+  - Afterwards the CLI showed 0 `simplechat` S3 buckets, CloudFront distributions, `simplechat` Lambda functions, API Gateway REST APIs, Cognito user pools, `/aws/lambda/simplechat` log groups and `simplechat` IAM roles in the account.
