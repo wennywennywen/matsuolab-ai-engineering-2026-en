@@ -2,8 +2,6 @@
 
 ## Exercise
 
-<!-- Leave unfinished steps blank. Omit account IDs, emails, tokens, passwords and public app URLs. The STS ARN includes your email. Copy plan excerpts using the redacted command from STEP 3 item 5. -->
-
 Paste the filtered plan from STEP 3 item 5.
 
 - STEP 3 final plan line — `Plan: 36 to add, 0 to change, 0 to destroy.`
@@ -80,13 +78,67 @@ Paste the filtered plan from STEP 3 item 5.
 
 ## Homework
 
-<!-- Proceed in order and submit what you complete. -->
-
-- Progress (Basic / Implementation / Advanced 1 / Advanced 2)
-- Work performed
+- Progress — Basic
+- Work performed — Completed STEP 5 (signed in through the invitation email and asked a question in the browser), then read the Lambda logs, the Terraform code and `terraform state list` before cleanup, and looked up us-east-1 prices with `aws pricing get-products`.
 - Basic results (operation, access, architecture and monthly estimate)
-- Where you used AI and what you verified yourself
+
+  **Operation (from the STEP 5 logs)**
+
+  | Item | Value |
+  |---|---|
+  | Time | 2026-12-06 19:02:21 UTC |
+  | Model (`Using model:` / `terraform output model_id`) | `us.amazon.nova-lite-v1:0` |
+  | Tokens (`usage`) | input 11 / output 416 / total 427 |
+  | Execution time (`REPORT`) | Duration 4,216 ms, Billed 4,493 ms, Init 276 ms (cold start), Max Memory 90 of 128 MB |
+
+  **Access**
+
+  | Who / what | Who can do it | Why (code) |
+  |---|---|---|
+  | See the page | Anyone with the URL | CloudFront serves it publicly over HTTPS (`redirect-to-https`). The S3 bucket itself blocks public access, and only this CloudFront distribution may read it (Origin Access Control plus a bucket policy limited to `cloudfront.amazonaws.com` with `AWS:SourceArn`). |
+  | Call the API (`POST /chat`) | Only signed-in users | `authorization = "COGNITO_USER_POOLS"`. Without a token I got `HTTP/2 401`, and Lambda did not run. Only the CORS preflight (`OPTIONS`) has `authorization = "NONE"`, and it just returns CORS headers. |
+  | Sign up | Nobody | `allow_admin_create_user_only = true`. The only account is the one Terraform created from `allowed_emails` (`aws_cognito_user.allowed[0]`), which received a temporary password by email. |
+  | Requires login | Getting answers | Every path to Lambda and Bedrock goes through the Cognito authorizer. The static page loads without login, but cannot chat. |
+
+  **Architecture → resources in `terraform state list` (36 managed resources)**
+
+  | Role | Resources |
+  |---|---|
+  | CDN (CloudFront) | `aws_cloudfront_distribution.website`, `aws_cloudfront_origin_access_control.website` |
+  | Static files (S3) | `aws_s3_bucket.website`, `aws_s3_bucket_public_access_block.website`, `aws_s3_bucket_policy.website`, `aws_s3_bucket_cors_configuration.website`, `aws_s3_object.index_html`, `aws_s3_object.config_js`, `aws_s3_object.frontend[...]` ×2 (hashed JS and CSS) |
+  | Sign-in (Cognito) | `aws_cognito_user_pool.chatbot`, `aws_cognito_user_pool_client.chatbot`, `aws_cognito_user.allowed[0]` |
+  | API entry (API Gateway) | `aws_api_gateway_rest_api.chatbot`, `aws_api_gateway_resource.chat`, `aws_api_gateway_authorizer.cognito`, `aws_api_gateway_method.chat_post`, `aws_api_gateway_integration.chat_post`, OPTIONS method / integration / method response / integration response ×2 each (root and `/chat`), `aws_api_gateway_gateway_response.cors[...]` ×2, `aws_api_gateway_deployment.chatbot`, `aws_api_gateway_stage.prod` |
+  | Request handling (Lambda) | `aws_lambda_function.chat`, `aws_lambda_permission.api_gateway` |
+  | Answers (Bedrock permissions) | `aws_iam_role.chat_lambda`, `aws_iam_role_policy.chat_lambda_bedrock` (InvokeModel, plus AssumeRole for the shared Bedrock role), `aws_iam_role_policy_attachment.chat_lambda_basic` |
+  | Logs (CloudWatch Logs) | `aws_cloudwatch_log_group.chat_lambda` (30-day retention) |
+
+  The other 8 entries in `terraform state list` are `data` sources, which Terraform reads but does not create.
+
+  **Monthly estimate** (100 users × 10 questions × 20 days = 20,000 calls, us-east-1 on-demand prices from the AWS Price List API, before free tier)
+
+  Nova Lite: $0.00006 per 1K input tokens, $0.00024 per 1K output tokens.
+
+  | Scenario | Input / output tokens per call | Bedrock per call | Bedrock per month |
+  |---|---|---|---|
+  | Measured, single question | 11 / 416 | $0.000100 | **$2.01** |
+  | Conversation, history adds input (assumed average) | 1,000 / 416 | $0.000160 | $3.20 |
+  | Upper bound: 20 history messages (`MAX_HISTORY_MESSAGES`), about 4,300 input; output capped by `maxTokens = 512` | 4,300 / 512 | $0.000381 | $7.62 |
+
+  | Other services | Calculation | Per month |
+  |---|---|---|
+  | Lambda | 20,000 × 4.493 s × 0.125 GB = 11,233 GB-s × $0.0000166667, plus 20,000 requests × $0.0000002 | $0.19 |
+  | API Gateway (REST) | 20,000 × $0.0000035 | $0.07 |
+  | CloudWatch Logs | about 4 KB logged per call (full message, payload and response) ≈ 0.08 GB × $0.50/GB | $0.04 |
+  | CloudFront, S3, Cognito (100 users) | Small static assets and few page loads. Cognito's per-user pricing and free-tier eligibility need to be checked separately | not estimated |
+
+  Total: about **$2.3/month** for single questions and **$3.5/month** with typical conversation history, up to about **$8/month** in the worst case. Bedrock output tokens make up most of it: output costs 4× as much per token as input, and one answer produced 416 output tokens for an 11-token question.
+
+- Where you used AI and what you verified yourself — I used Claude Code to read the Lambda logs and Terraform state, look up prices with the AWS Price List API, and draft this section. I verified myself that the invitation email arrived, that I could sign in and set a new password, and that the browser showed an answer to my question. The token counts, the 401 and the 36 resources come straight from command output.
 - Observations and questions
+  - The output token count drives the cost. Lowering `maxTokens`, or asking the model for shorter answers, would cut cost more than switching to a cheaper input price.
+  - Conversation history is resent on every call, so the input cost grows with the conversation length. `MAX_HISTORY_MESSAGES = 20` caps that growth.
+  - The 4.2-second duration is mostly the time spent waiting for Bedrock, but Lambda bills the whole wait. Nova Micro or a smaller `maxTokens` would reduce both the Bedrock and Lambda cost.
+  - Question: for 100 users, is Cognito's free tier enough, and would CloudFront and S3 stay within the always-free limits?
 
 ### Implementation
 
